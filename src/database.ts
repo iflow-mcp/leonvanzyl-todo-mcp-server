@@ -1,7 +1,5 @@
-import Database from "better-sqlite3";
 import { join, resolve } from "path";
-import { existsSync, mkdirSync } from "fs";
-import { homedir } from "os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 
 // Define the Todo type
 export interface Todo {
@@ -12,13 +10,7 @@ export interface Todo {
 }
 
 // ===== DATABASE CONFIGURATION =====
-// Change this to your preferred database location
-// Examples:
-// - Windows: "C:/todos"
-// - macOS: join(homedir(), "todos")
-// - Linux: "/home/username/todos" or join(homedir(), "todos")
-// - Current directory: join(process.cwd(), "data")
-const DB_LOCATION = "C:/todos";
+const DB_LOCATION = join(process.cwd(), "data");
 // ==================================
 
 // Ensure the data directory exists
@@ -31,56 +23,68 @@ if (!existsSync(dataDir)) {
 }
 
 // Initialize the database
-const dbPath = join(dataDir, "todos.db");
+const dbPath = join(dataDir, "todos.json");
 console.error(`Database file: ${dbPath}`);
 
-// Connect to the database (creates it if it doesn't exist)
-const db = new Database(dbPath);
+// Simple in-memory database with JSON persistence
+let todos: Todo[] = [];
 
-// Create the todos table if it doesn't exist
-db.exec(`
-  CREATE TABLE IF NOT EXISTS todos (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    text TEXT NOT NULL,
-    completed BOOLEAN NOT NULL DEFAULT 0,
-    createdAt TEXT NOT NULL
-  )
-`);
+// Load from file if exists
+if (existsSync(dbPath)) {
+  try {
+    const data = readFileSync(dbPath, "utf-8");
+    todos = JSON.parse(data);
+    console.error(`Loaded ${todos.length} todos from database`);
+  } catch (error) {
+    console.error(`Error loading database: ${error}`);
+    todos = [];
+  }
+}
+
+// Save to file
+function saveDatabase() {
+  try {
+    writeFileSync(dbPath, JSON.stringify(todos, null, 2));
+  } catch (error) {
+    console.error(`Error saving database: ${error}`);
+  }
+}
 
 // Database operations
 export const dbOperations = {
   // Add a new todo
   addTodo: (text: string): Todo => {
+    const id = todos.length > 0 ? Math.max(...todos.map(t => t.id)) + 1 : 1;
     const createdAt = new Date().toISOString();
-    const stmt = db.prepare(
-      "INSERT INTO todos (text, completed, createdAt) VALUES (?, 0, ?)"
-    );
-    const info = stmt.run(text, createdAt);
-
-    return {
-      id: info.lastInsertRowid as number,
+    const todo: Todo = {
+      id,
       text,
       completed: false,
       createdAt,
     };
+    todos.push(todo);
+    saveDatabase();
+    return todo;
   },
 
   // Get all todos
   getTodos: (): Todo[] => {
-    const stmt = db.prepare("SELECT * FROM todos ORDER BY id DESC");
-    return stmt.all() as Todo[];
+    return [...todos].sort((a, b) => b.id - a.id);
   },
 
   // Remove a todo by id
   removeTodo: (id: number): boolean => {
-    const stmt = db.prepare("DELETE FROM todos WHERE id = ?");
-    const info = stmt.run(id);
-    return info.changes > 0;
+    const index = todos.findIndex(t => t.id === id);
+    if (index !== -1) {
+      todos.splice(index, 1);
+      saveDatabase();
+      return true;
+    }
+    return false;
   },
 
   // Get a todo by id
   getTodoById: (id: number): Todo | undefined => {
-    const stmt = db.prepare("SELECT * FROM todos WHERE id = ?");
-    return stmt.get(id) as Todo | undefined;
+    return todos.find(t => t.id === id);
   },
 };
